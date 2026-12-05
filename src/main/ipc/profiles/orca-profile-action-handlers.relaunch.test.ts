@@ -1,7 +1,7 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import { expect, it, vi } from 'vitest'
 import type { Store } from '../../persistence/loading-store/store'
-import type { OrcaAccountService } from '../../orca-profiles/orca-account-service'
+import { OrcaAccountService } from '../../orca-profiles/orca-account-service'
 import type { IpcHandleRegistrar } from '../lazy-ipc-handle-group'
 import { registerOrcaProfileActionHandlers } from './orca-profile-action-handlers'
 
@@ -36,8 +36,9 @@ it('rejects a profile switch whose relaunch fails but still quits the committed 
         handlers.set(channel, handler)
       }
     }
+    const account = new OrcaAccountService({ openBrowser: async () => {} })
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the switch only hands the store to the mocked flush.
-    registerOrcaProfileActionHandlers({} as Store, {} as OrcaAccountService, {}, registrar)
+    registerOrcaProfileActionHandlers({} as Store, account, {}, registrar)
     const send = vi.fn()
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the handler only reads sender.isDestroyed and sender.send.
     const event = { sender: { isDestroyed: () => false, send } } as unknown as IpcMainInvokeEvent

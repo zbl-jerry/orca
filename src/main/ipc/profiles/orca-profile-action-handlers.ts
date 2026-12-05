@@ -170,14 +170,15 @@ export function registerOrcaProfileActionHandlers(
         }
       }
 
-      // Flush the source profile before switching the startup index; keep its writer alive through relaunch cleanup.
-      await flushActiveProfileBeforeRelaunch(store)
-      setActiveOrcaProfile(profileId)
-      await runBeforeProfileRelaunch(options)
-
-      scheduleProfileRelaunch('profile-switch', event.sender)
-
-      return { status: 'relaunching' }
+      return orcaAccount.withProfileRelaunch(async (commit) => {
+        // Flush the source profile before switching the startup index; keep its writer alive through relaunch cleanup.
+        await flushActiveProfileBeforeRelaunch(store)
+        setActiveOrcaProfile(profileId)
+        commit()
+        await runBeforeProfileRelaunch(options)
+        scheduleProfileRelaunch('profile-switch', event.sender)
+        return { status: 'relaunching' }
+      })
     }
   )
 
@@ -194,16 +195,21 @@ export function registerOrcaProfileActionHandlers(
       }
       if (args.mode === 'move' && args.sourceProfileId === current.activeProfileId) {
         // Finish transfer before relaunch side effects so validation failure cannot strand the app quitting.
-        const result = await transferActiveProfileProject(
-          args,
-          getProfileUserDataPath(),
-          store,
-          async () => {
-            await runBeforeProfileRelaunch(options)
-            scheduleProfileRelaunch('profile-transfer', event.sender)
+        return orcaAccount.withProfileRelaunch(async (commit) => {
+          const result = await transferActiveProfileProject(
+            args,
+            getProfileUserDataPath(),
+            store,
+            async () => {
+              commit()
+              await runBeforeProfileRelaunch(options)
+              scheduleProfileRelaunch('profile-transfer', event.sender)
+            }
+          )
+          if (result.status !== 'transferred') {
+            return result
           }
-        )
-        if (result.status === 'transferred') {
+          commit()
           await runBeforeProfileRelaunch(options)
           try {
             setActiveOrcaProfile(args.targetProfileId)
@@ -212,8 +218,7 @@ export function registerOrcaProfileActionHandlers(
             scheduleProfileRelaunch('profile-transfer', event.sender)
           }
           return { ...result, willRelaunch: true }
-        }
-        return result
+        })
       }
       if (args.sourceProfileId !== current.activeProfileId) {
         await store.flushPendingOrThrowAsync({ drainToStableGeneration: false })
@@ -249,13 +254,18 @@ export function registerOrcaProfileActionHandlers(
       _event,
       rawArgs?: CreateCloudLinkedOrcaProfileArgs
     ): Promise<CreateCloudLinkedOrcaProfileResult> =>
-      orcaAccount.createCloudLinked(createCloudLinkedProfileArgsFromUnknown(rawArgs), (profileId) =>
-        initializeNewOrcaProfileState(
-          profileId,
-          store.getSettings().telemetry,
-          undefined,
-          store.getSettings()
-        )
+      orcaAccount.createCloudLinked(
+        createCloudLinkedProfileArgsFromUnknown(rawArgs),
+        (profileId) => {
+          const settings = store.getSettings()
+          initializeNewOrcaProfileState(
+            profileId,
+            settings.telemetry,
+            undefined,
+            settings,
+            settings.customCloudServer
+          )
+        }
       )
   )
 

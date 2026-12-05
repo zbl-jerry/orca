@@ -10,7 +10,7 @@ import {
   type RelayRenewal
 } from './relay-renewal-origin'
 
-const AUTH_BASE = 'https://auth.example.test'
+const AUTH_BASE = 'https://login.onorca.dev'
 const FRONT_DOOR = 'https://front-door.example.test'
 
 const authConfig = {
@@ -24,9 +24,9 @@ const authConfig = {
   logoutEndpoint: `${AUTH_BASE}/v1/desktop/auth/logout`,
   relayTokenEndpoint: `${AUTH_BASE}/v1/desktop/auth/relay-token`,
   connectorTokenEndpoint: `${AUTH_BASE}/v1/desktop/auth/connector-token`,
-  relayDirectorUrl: 'https://director.example.test',
-  clientId: 'client',
-  scope: 'openid'
+  relayDirectorUrl: 'https://relay.onorca.dev',
+  clientId: 'orca-desktop',
+  scope: 'openid profile email offline_access'
 } satisfies OrcaCloudAuthConfig
 
 const keypair: E2EEKeypair = {
@@ -193,4 +193,20 @@ describe('relay token renewal without an authOrigin', () => {
     expect(auth.refreshes).toEqual([undefined, undefined, undefined, undefined, undefined])
     expect(auth.relayTokenUrls).toEqual([PRIMARY_TOKEN_URL, PRIMARY_TOKEN_URL, PRIMARY_TOKEN_URL])
   })
+})
+
+it('never sends a private session to an origin selected by its relay director', async () => {
+  const auth = fakeAuth({})
+  await renewRelayAuthorization(
+    {
+      authConfig: { ...authConfig, relayDirectorUrl: 'https://my-relay.example.test' },
+      refreshAccessToken: auth.refreshAccessToken,
+      fetch: auth.fetch,
+      keypair,
+      isCurrent: () => true
+    },
+    FRONT_DOOR
+  )
+  expect(auth.refreshes).toEqual([undefined])
+  expect(auth.relayTokenUrls).toEqual([PRIMARY_TOKEN_URL])
 })
