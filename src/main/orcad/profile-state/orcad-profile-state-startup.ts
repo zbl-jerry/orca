@@ -35,7 +35,6 @@ export async function createOrcadProfileStateStartup(
 ): Promise<OrcadProfileStateStartup> {
   initOrcaProfilePaths()
   const profile = ensureActiveOrcaProfile(userDataPath)
-  await initializeTeamCapabilities(userDataPath, profile.profile)
   // Real persistence avoids falsely empty RPCs; headless authority keeps automations owned by this host.
   const result = await createProfileStateStoreForStartup({
     userDataPath,
@@ -54,6 +53,7 @@ export async function createOrcadProfileStateStartup(
     migrated: result.migrated
   }
   try {
+    await initializeTeamCapabilities(userDataPath, profile.profile, result.store)
     initSshHostKeyStoreFile(profile.dataFile)
     initOrcadHeldFenceTokenFile(profile.dataFile)
     emitOrcadProfileStateAuthoritySelected(authority)
