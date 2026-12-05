@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CONNECTOR_PATHS } from '../../shared/connectors/connector-cloud-contract'
+import { DEFAULT_CLOUD_SERVER } from '../../shared/settings/custom-cloud-server'
 import { makeTestBot } from '../bots/bot.test-fixture'
 import { BotSlackIconShownRecords } from '../bots/bot-slack-icon-shown'
 import type { Store } from '../persistence/loading-store/store'
@@ -38,7 +39,12 @@ const fetchWithAvatarRoute: typeof globalThis.fetch = async (input, init) => {
 vi.mock('../orca-profiles/cloud-auth/profile-cloud-auth-config', () => ({
   getOrcaCloudAuthConfig: () => ({
     configured: true,
-    config: { connectorTokenEndpoint: 'https://auth.test/token' }
+    config: {
+      apiBaseUrl: DEFAULT_CLOUD_SERVER.authServerUrl,
+      clientId: DEFAULT_CLOUD_SERVER.clientId,
+      relayDirectorUrl: DEFAULT_CLOUD_SERVER.relayDirectorUrl,
+      connectorTokenEndpoint: 'https://auth.test/token'
+    }
   })
 }))
 vi.mock('../../shared/app-lifecycle/app-environment', () => ({

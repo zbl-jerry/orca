@@ -14,6 +14,15 @@ export function startMainProcessRelayService(runtimeRpc: OrcaRuntimeRpcServer): 
   if (isMainProcessCloudFenced()) {
     return
   }
+  replaceMainProcessRelayService(runtimeRpc)
+  powerMonitor.on('resume', () => state.core.relayHost?.ensureLive())
+}
+
+export function replaceMainProcessRelayService(runtimeRpc: OrcaRuntimeRpcServer): void {
+  if (isMainProcessCloudFenced()) {
+    return
+  }
+  state.core.relayHost?.stop()
   state.core.relayHost = installRelayHost({
     runtimeRpc,
     userDataPath: getProfileUserDataPath(),
@@ -22,5 +31,4 @@ export function startMainProcessRelayService(runtimeRpc: OrcaRuntimeRpcServer): 
     isFenced: isMainProcessCloudFenced,
     onStatus: publishDesktopRelayStatus
   })
-  powerMonitor.on('resume', () => state.core.relayHost?.ensureLive())
 }
