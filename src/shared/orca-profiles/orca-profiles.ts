@@ -25,6 +25,7 @@ export type OrcaProfileCloudSummary = {
   userId: string
   email: string
   displayName?: string
+  avatarUrl?: string
   activeOrgId?: string
   activeOrgName?: string
   linkedAt: number

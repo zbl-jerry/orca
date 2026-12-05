@@ -2,6 +2,7 @@ import React, { useId, useMemo, useRef, useState } from 'react'
 import { Settings } from 'lucide-react'
 import { useAppStore } from '@/store/index'
 import { cn } from '@/lib/class-names'
+import { normalizeOrcaProfileAvatarUrl } from '../../../../shared/orca-profiles/orca-profile-avatar-url'
 import type { OrcaProfileCloudSummary } from '../../../../shared/orca-profiles/orca-profiles'
 import { useTranslate } from '@/i18n/use-translate'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -15,6 +16,8 @@ import { lazyWithRetry } from '@/app-shell/startup/lazy-with-retry'
 import { useLatchedOpen } from '@/app-shell/root-surfaces/use-latched-open'
 import { getTitlebarSidebarToggle } from '@/app-shell/chrome/titlebar-sidebar-toggle-ref'
 import { APP_RAIL_ICON_SIZE, APP_RAIL_ICON_STROKE_WIDTH, AppRailButton } from './AppRailButton'
+
+import { AppRailAccountAvatar } from './AppRailAccountAvatar'
 
 const LazyAppRailAccountMenuContent = lazyWithRetry(
   () =>
@@ -32,7 +35,12 @@ const LazyOrcaProfileSignOutConfirmDialog = lazyWithRetry(
   { reloadKey: 'orca-profile-sign-out-confirm-dialog' }
 )
 
-export type AppRailAccount = { name: string; email: string | undefined; initial: string }
+export type AppRailAccount = {
+  name: string
+  email: string | undefined
+  initial: string
+  avatarUrl?: string
+}
 
 /** How the signed-in account reads on the rail: its name (else email, else `fallbackName`) and that name's initial. */
 export function appRailAccount(
@@ -43,7 +51,8 @@ export function appRailAccount(
   const name = cloud?.displayName?.trim() || email || fallbackName
   // Array.from so an initial outside the BMP (an emoji, CJK extension) stays one whole character.
   const initial = (Array.from(name)[0] ?? '?').toLocaleUpperCase()
-  return { name, email, initial }
+  const avatarUrl = normalizeOrcaProfileAvatarUrl(cloud?.avatarUrl)
+  return { name, email, initial, ...(avatarUrl ? { avatarUrl } : {}) }
 }
 
 /**
@@ -106,17 +115,15 @@ export function AppRailAccountMenu({
 
   // The avatar has no tile behind it: its fill strengthens on hover, and open/active add a ring.
   const face = account ? (
-    <span
-      aria-hidden
+    <AppRailAccountAvatar
+      account={account}
       className={cn(
-        'flex size-5 shrink-0 items-center justify-center rounded-full bg-foreground/15 text-[10px] font-semibold text-foreground transition-[background-color,box-shadow]',
+        'transition-[background-color,box-shadow]',
         'group-hover:bg-foreground/25 group-aria-expanded:bg-foreground/25 group-aria-expanded:ring-1 group-aria-expanded:ring-foreground/50 group-aria-[current=page]:bg-foreground/25 group-aria-[current=page]:ring-1 group-aria-[current=page]:ring-foreground/50',
         // Forced colors drop the fill, so outline the circle and mark open/active with the system highlight.
         'forced-colors:border forced-colors:border-[CanvasText] forced-colors:group-aria-expanded:border-2 forced-colors:group-aria-expanded:border-[Highlight] forced-colors:group-aria-[current=page]:border-2 forced-colors:group-aria-[current=page]:border-[Highlight]'
       )}
-    >
-      {account.initial}
-    </span>
+    />
   ) : (
     <Settings size={APP_RAIL_ICON_SIZE} strokeWidth={APP_RAIL_ICON_STROKE_WIDTH} aria-hidden />
   )
