@@ -1,3 +1,5 @@
+import type { OrcaCloudAuthConfig } from '../cloud-auth/profile-cloud-auth-config'
+import { cloudSessionServerKey } from './profile-cloud-session-server'
 import type {
   OrcaCloudCapabilities,
   OrcaCloudOrgSummary,
@@ -92,8 +94,12 @@ export function takeCloudSessionTicket(
   return { generation: owner.generation, linkVersion: owner.linkVersion }
 }
 
-export function sessionFromExchange(exchange: OrcaCloudSessionExchangeResponse): OrcaCloudSession {
+export function sessionFromExchange(
+  exchange: OrcaCloudSessionExchangeResponse,
+  config: OrcaCloudAuthConfig | null
+): OrcaCloudSession {
   return {
+    serverKey: config ? cloudSessionServerKey(config) : 'dev',
     accessToken: exchange.accessToken,
     refreshToken: exchange.refreshToken,
     expiresAt: exchange.expiresAt,
@@ -109,9 +115,10 @@ export function signInCloudSession(
   profileId: string,
   userDataPath: string,
   exchange: OrcaCloudSessionExchangeResponse,
+  config: OrcaCloudAuthConfig | null,
   options: { requireSealed?: boolean } = {}
 ): void {
-  saveOrcaCloudSession(profileId, userDataPath, sessionFromExchange(exchange), options)
+  saveOrcaCloudSession(profileId, userDataPath, sessionFromExchange(exchange, config), options)
   invalidateCloudSessionChanges(profileId, userDataPath)
   ownerOf(profileId, userDataPath).signedOut = false
 }
@@ -158,7 +165,11 @@ export function signOutRevokedCloudSession(
   failed: OrcaCloudSession
 ): boolean {
   const current = readCloudSession(profileId, userDataPath)
-  if (current.status === 'found' && current.session.refreshToken !== failed.refreshToken) {
+  if (
+    current.status === 'found' &&
+    (current.session.refreshToken !== failed.refreshToken ||
+      current.session.serverKey !== failed.serverKey)
+  ) {
     return false
   }
   // An unreadable token may differ from the failed one, so deletion is unsafe.
@@ -183,7 +194,8 @@ export function commitCloudSessionRotation(
   if (
     owner.generation !== ticket.generation ||
     current.status !== 'found' ||
-    current.session.refreshToken !== spent.refreshToken
+    current.session.refreshToken !== spent.refreshToken ||
+    current.session.serverKey !== spent.serverKey
   ) {
     return null
   }
@@ -198,6 +210,7 @@ export function commitCloudSessionRotation(
   const next = linkUnmoved
     ? {
         ...tokens,
+        serverKey: current.session.serverKey,
         organizations: rotated.organizations,
         capabilities: rotated.capabilities,
         identity: current.session.identity
