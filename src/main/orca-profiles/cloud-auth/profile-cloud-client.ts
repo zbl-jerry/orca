@@ -1,6 +1,7 @@
 import type { CloudSessionServerReply } from '../cloud-session/profile-cloud-session-owner'
 import { mainSessionFetch } from '../../network/main-session-fetch'
 import { cleanCloudServiceOrigin } from '../../../shared/network/cloud-service-url'
+import { normalizeOrcaProfileAvatarUrl } from '../../../shared/orca-profiles/orca-profile-avatar-url'
 import { collectAuthorizedDesktopReport } from './desktop-client-report'
 import type {
   OrcaCloudCapabilities,
@@ -124,11 +125,7 @@ function normalizeOrganizations(value: unknown): OrcaCloudOrgSummary[] | undefin
     if (!orgId || !name) {
       continue
     }
-    organizations.push({
-      orgId,
-      name,
-      role: typeof record.role === 'string' && record.role.trim() ? record.role.trim() : undefined
-    })
+    organizations.push({ orgId, name, role: optionalString(record.role) })
   }
   return organizations
 }
@@ -138,11 +135,13 @@ function normalizeCloudSummary(value: unknown): OrcaProfileCloudSummary {
     throw new Error('invalid_orca_cloud_profile')
   }
   const record = value as Record<string, unknown>
+  const avatarUrl = normalizeOrcaProfileAvatarUrl(record.avatarUrl)
   return {
     cloudProfileId: assertString(record.cloudProfileId, 'profile_id'),
     userId: assertString(record.userId, 'user_id'),
     email: assertString(record.email, 'email'),
     displayName: optionalString(record.displayName),
+    ...(avatarUrl ? { avatarUrl } : {}),
     activeOrgId: optionalString(record.activeOrgId),
     activeOrgName: optionalString(record.activeOrgName),
     linkedAt:
