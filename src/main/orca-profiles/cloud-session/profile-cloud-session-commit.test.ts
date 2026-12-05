@@ -108,7 +108,7 @@ async function revokedTokens(): Promise<string[]> {
 }
 
 function signInAs(exchange: OrcaCloudSessionExchangeResponse): void {
-  signInCloudSession(profileId, userDataPath, exchange)
+  signInCloudSession(profileId, userDataPath, exchange, config)
   linkOrcaProfileToCloud(profileId, exchange.cloud, userDataPath)
 }
 
@@ -175,6 +175,25 @@ describe('commitExchangedCloudSession', () => {
       status: 'found',
       session: { refreshToken: 'b-token' }
     })
+  })
+
+  it('keeps a saved issuer’s credentials out of another server on refresh and sign-in', async () => {
+    const active = ensureActiveOrcaProfile(userDataPath)
+    const other = { ...config, apiBaseUrl: 'https://other.example.test' }
+    await expect(readFreshOrcaCloudSession(other, active, userDataPath)).resolves.toEqual({
+      status: 'reconnect-required'
+    })
+    await expect(
+      commitExchangedCloudSession({
+        config: other,
+        profileId,
+        userDataPath,
+        attempt: beginCloudConnectAttempt(),
+        exchange: exchangeFor('user-b', 'b-token')
+      })
+    ).resolves.toMatchObject({ status: 'committed' })
+    expect(storedRefreshToken()).toBe('b-token')
+    expect(await revokedTokens()).toEqual([])
   })
 
   it('restores a pre-upgrade session under its own account, never as the new one', async () => {

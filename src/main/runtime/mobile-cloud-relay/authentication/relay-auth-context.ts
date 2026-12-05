@@ -1,7 +1,10 @@
 import type { OrcaCloudAuthConfig } from '../../../orca-profiles/cloud-auth/profile-cloud-auth-config'
 import { ensureActiveOrcaProfile } from '../../../orca-profiles/profile-index-store'
 import { readFreshOrcaCloudSession } from '../../../orca-profiles/cloud-session/profile-cloud-session-refresh'
-import { relayAuthConfigAt } from '../session-lifecycle/relay-renewal-origin'
+import {
+  relayAuthConfigAt,
+  trustedRelayAuthOrigin
+} from '../session-lifecycle/relay-renewal-origin'
 import type { RelayAuthContext } from './relay-auth-identity'
 
 export async function readRelayAuthContext(
@@ -14,10 +17,12 @@ export async function readRelayAuthContext(
   if (!active.profile.cloud) {
     return null
   }
+  const trustedOrigin = trustedRelayAuthOrigin(authConfig, authOrigin)
   const session = await readFreshOrcaCloudSession(
-    authOrigin ? relayAuthConfigAt(authConfig, authOrigin) : authConfig,
+    authConfig,
     active,
-    userDataPath
+    userDataPath,
+    trustedOrigin ? relayAuthConfigAt(authConfig, trustedOrigin).refreshEndpoint : undefined
   )
   if (session.status !== 'found') {
     return null

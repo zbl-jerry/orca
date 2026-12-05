@@ -11,6 +11,7 @@ import {
 } from '../../../shared/orca-profiles/orca-cloud-team-policy'
 import type { OrcaCloudAuthConfig } from './profile-cloud-auth-config'
 import type { OrcaCloudAuthorizationCode } from './profile-cloud-pkce'
+import { sessionBelongsToServer } from '../cloud-session/profile-cloud-session-server'
 import type { OrcaCloudSession } from '../cloud-session/profile-cloud-session-store'
 import type { OrcaCloudSessionExchangeResponse } from '../cloud-session/profile-cloud-session-exchange'
 import { readWakeToken, wakeTokenRequest } from './profile-cloud-refresh-wake-token'
@@ -322,9 +323,11 @@ export async function revokeOrcaCloudSession(
   config: OrcaCloudAuthConfig,
   session: OrcaCloudSession
 ): Promise<void> {
-  await postJson(
-    config.logoutEndpoint,
-    { refreshToken: session.refreshToken },
-    { accessToken: session.accessToken }
-  )
+  if (sessionBelongsToServer(session, config)) {
+    await postJson(
+      config.logoutEndpoint,
+      { refreshToken: session.refreshToken },
+      { accessToken: session.accessToken }
+    )
+  }
 }
