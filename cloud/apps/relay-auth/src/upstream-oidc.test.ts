@@ -13,14 +13,15 @@ it('authenticates upstream users and rejects invalid identity tokens and state',
   const key = await generateKeyPair('ES256')
   const jwk = { ...await exportJWK(key.publicKey), kid: 'provider', alg: 'ES256' }
   let issuer = '', nonce = '', variant = 'valid'
+  let picture: unknown = 'https://images.example.com/alice.png?size=72'
   const server = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json')
     if (req.url === '/realms/orca/.well-known/openid-configuration') return res.end(JSON.stringify({ issuer, authorization_endpoint: `${issuer.replace(/\/$/, '')}/authorize`, token_endpoint: `${issuer.replace(/\/$/, '')}/token`, jwks_uri: `${issuer.replace(/\/$/, '')}/keys`, userinfo_endpoint: `${issuer.replace(/\/$/, '')}/userinfo` }))
     if (req.url === '/realms/orca/keys') return res.end(JSON.stringify({ keys: [jwk] }))
     if (req.url === '/realms/orca/userinfo' && variant.includes('userinfo_failure')) { res.statusCode = 503; return res.end('{}') }
-    if (req.url === '/realms/orca/userinfo') return res.end(JSON.stringify({ sub: 'alice', email: 'alice@example.com', ...(variant === 'userinfo_verified' ? { email_verified: true } : {}) }))
+    if (req.url === '/realms/orca/userinfo') return res.end(JSON.stringify({ sub: 'alice', email: 'alice@example.com', picture: 'https://images.example.com/user-info.png', ...(variant === 'userinfo_verified' ? { email_verified: true } : {}) }))
     if (req.url === '/realms/orca/token') {
-      const claims = { azp: variant === 'multi_correct_azp' ? 'desktop-provider' : variant === 'multi_wrong_azp' ? 'wrong' : undefined, nonce: variant === 'nonce' ? 'wrong' : nonce, email: variant.startsWith('userinfo_') ? undefined : variant === 'email' ? 'other@example.com' : variant === 'domain' ? 'alice@wrong.test' : variant === 'unicode' ? 'alice@Kelvin.test' : 'alice@example.com', email_verified: variant === 'missing_verified' ? undefined : variant === 'string_verified' ? 'false' : variant !== 'unverified', name: variant.includes('userinfo_failure') ? undefined : 'Alice' }
+      const claims = { picture, azp: variant === 'multi_correct_azp' ? 'desktop-provider' : variant === 'multi_wrong_azp' ? 'wrong' : undefined, nonce: variant === 'nonce' ? 'wrong' : nonce, email: variant.startsWith('userinfo_') ? undefined : variant === 'email' ? 'other@example.com' : variant === 'domain' ? 'alice@wrong.test' : variant === 'unicode' ? 'alice@Kelvin.test' : 'alice@example.com', email_verified: variant === 'missing_verified' ? undefined : variant === 'string_verified' ? 'false' : variant !== 'unverified', name: variant.includes('userinfo_failure') ? undefined : 'Alice' }
       let idToken = await new SignJWT(claims).setProtectedHeader({ alg: 'ES256', kid: 'provider' }).setIssuer(variant === 'issuer' ? 'https://wrong.example' : issuer).setAudience(variant === 'audience' ? 'wrong' : variant.startsWith('multi_') ? ['desktop-provider', 'another'] : 'desktop-provider').setSubject('alice').setIssuedAt().setExpirationTime(variant === 'expired' ? '1 second ago' : '5 minutes').sign(key.privateKey)
       if (variant === 'none') idToken = `${Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url')}.${idToken.split('.')[1]}.`
       return res.end(JSON.stringify({ id_token: idToken, access_token: 'access' }))
@@ -45,24 +46,39 @@ it('authenticates upstream users and rejects invalid identity tokens and state',
     expect(new URL(login.headers.get('location')!).searchParams.get('code')).toBeTruthy()
     expect(new URL(login.headers.get('location')!).searchParams.has('error')).toBe(false)
     expect((await callback(state)).status).toBe(401)
-    const code = new URL(login.headers.get('location')!).searchParams.get('code')
-    const session = await (await post('session', { code, codeVerifier: verifier, nonce: 'desktop-nonce', state: 'desktop-state', redirectUri, localProfileId: 'local' })).json() as { accessToken: string; refreshToken: string; cloud: { userId: string; email: string; cloudProfileId: string } }
+    type Session = { accessToken: string; refreshToken: string; cloud: { userId: string; email: string; cloudProfileId: string; avatarUrl?: string } }
+    const redeem = async (location: URL) => {
+      const response = await post('session', { code: location.searchParams.get('code'), codeVerifier: verifier, nonce: 'desktop-nonce', state: 'desktop-state', redirectUri, localProfileId: 'local' })
+      expect(response.status).toBe(200)
+      return await response.json() as Session
+    }
+    const session = await redeem(new URL(login.headers.get('location')!))
     const expectedUser = `${createHash('sha256').update(issuer).digest('base64url')}:alice`
-    expect(session.cloud).toMatchObject({ userId: expectedUser, email: 'alice@example.com' })
+    expect(session.cloud).toMatchObject({ userId: expectedUser, email: 'alice@example.com', avatarUrl: 'https://images.example.com/alice.png?size=72' })
     const hostKey = Buffer.alloc(32), host = createHash('sha256').update(hostKey).digest('base64url').slice(0, 16)
     const minted = await (await post('relay-token', { relayHostId: host, hostPublicKeyB64: hostKey.toString('base64') }, session.accessToken)).json() as { relayToken: string }
     const keys = await (await service.app.request('/.well-known/jwks.json')).json() as { keys: [] }
     expect((await jwtVerify(minted.relayToken, createLocalJWKSet(keys))).payload).toMatchObject({ sub: expectedUser, prof: session.cloud.cloudProfileId })
     const refreshed = await (await post('refresh', { refreshToken: session.refreshToken })).json() as typeof session
-    expect(refreshed.cloud.userId).toBe(expectedUser)
+    expect(refreshed.cloud).toMatchObject({ userId: expectedUser, avatarUrl: 'https://images.example.com/alice.png?size=72' })
     const db = new DatabaseSync(join(dir, 'sessions.sqlite'))
     db.exec('UPDATE sessions SET expires=4102444800000')
     const profile = await (await post('profile', { refreshToken: refreshed.refreshToken }, refreshed.accessToken)).json() as typeof session
-    expect(profile.cloud).toMatchObject({ userId: expectedUser, email: 'alice@example.com', displayName: 'Alice' })
+    expect(profile.cloud).toMatchObject({ userId: expectedUser, email: 'alice@example.com', displayName: 'Alice', avatarUrl: 'https://images.example.com/alice.png?size=72' })
     const expiry = db.prepare('SELECT expires FROM sessions ORDER BY rowid').all() as { expires: number }[]
     expect(expiry[1]?.expires).toBe(4102444800000); db.close()
+    const recreated = await (await post('refresh', { refreshToken: profile.refreshToken })).json() as Session
+    expect(recreated.cloud.avatarUrl).toBe('https://images.example.com/alice.png?size=72')
+    variant = 'valid'
+    for (picture of ['http://images.example.com/alice.png', 'https://user:secret@images.example.com/alice.png', 'https://images.example.com/alice.png#fragment', 'https://images.example.com/' + 'a'.repeat(2048), { url: 'https://images.example.com/alice.png' }, undefined]) {
+      const signedIn = await redeem(new URL((await callback(await start())).headers.get('location')!))
+      expect(signedIn.cloud).not.toHaveProperty('avatarUrl')
+    }
+    variant = 'userinfo_verified'
+    const usingUserInfo = await redeem(new URL((await callback(await start())).headers.get('location')!))
+    expect(usingUserInfo.cloud.avatarUrl).toBe('https://images.example.com/user-info.png')
     upstream.allowedEmails.splice(0); upstream.allowedDomains.splice(0, 2, 'other.test')
-    expect((await post('refresh', { refreshToken: profile.refreshToken })).status).toBe(401)
+    expect((await post('refresh', { refreshToken: recreated.refreshToken })).status).toBe(401)
     expect((await post('profile', { refreshToken: profile.refreshToken }, profile.accessToken)).status).toBe(401)
     expect((await post('relay-token', { relayHostId: host, hostPublicKeyB64: hostKey.toString('base64') }, profile.accessToken)).status).toBe(401)
     expect((await post('capabilities', {}, profile.accessToken)).status).toBe(401)
