@@ -10,6 +10,14 @@ export function allowedEmail(config: UpstreamConfig, value: string) {
   return emails.includes(email) || domains.includes(email.split('@')[1] ?? '') || (!emails.length && !domains.length && config.allowAny === true)
 }
 
+function normalizePicture(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 2048 || !/^https:\/\/[^/\\?#\s]/i.test(value)) return
+  if (/[\\\p{Cc}\s]/u.test(value)) return
+  const url = URL.parse(value)
+  if (!url || url.username || url.password || url.hash || url.href.length > 2048) return
+  return url.href
+}
+
 export function upstreamOidc(config: UpstreamConfig, callback: string) {
   let cache: { document: z.infer<typeof documentSchema>; expires: number } | undefined
   function validateEndpoint(url: string) {
@@ -70,19 +78,21 @@ export function upstreamOidc(config: UpstreamConfig, callback: string) {
       if (payload.nonce !== nonce || !payload.sub) throw new Error('invalid_identity')
       if (Array.isArray(payload.aud) && payload.aud.length > 1 && payload.azp !== config.clientId) throw new Error('invalid_authorized_party')
       let claims = payload
+      let avatarUrl = normalizePicture(payload.picture)
       if ((!payload.email || !payload.name) && document.userinfo_endpoint && result.access_token) {
-        let userinfo: { sub: string; email?: string; email_verified?: boolean; name?: string } | undefined
+        let userinfo: { sub: string; email?: string; email_verified?: boolean; name?: string; picture?: unknown } | undefined
         try {
-          userinfo = z.object({ sub: z.string(), email: z.string().optional(), email_verified: z.boolean().optional(), name: z.string().optional() }).parse(await json(document.userinfo_endpoint, { headers: { authorization: `Bearer ${result.access_token}` } }))
+          userinfo = z.object({ sub: z.string(), email: z.string().optional(), email_verified: z.boolean().optional(), name: z.string().optional(), picture: z.unknown().optional() }).parse(await json(document.userinfo_endpoint, { headers: { authorization: `Bearer ${result.access_token}` } }))
         } catch (error) { if (!payload.email || payload.email_verified !== true) throw error }
         if (userinfo) {
           if (userinfo.sub !== payload.sub) throw new Error('invalid_userinfo')
+          avatarUrl ??= normalizePicture(userinfo.picture)
           claims = { ...payload, email: payload.email ?? userinfo.email, email_verified: payload.email ? payload.email_verified : userinfo.email_verified, name: payload.name ?? userinfo.name }
         }
       }
       if (claims.email_verified !== true) throw new Error('email_unverified')
       if (typeof claims.email !== 'string' || !allowedEmail(config, claims.email)) throw new Error('email_not_allowed')
-      return { userId: `${Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(config.issuer))).toString('base64url')}:${payload.sub}`, email: claims.email, name: typeof claims.name === 'string' ? claims.name : '' }
+      return { userId: `${Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(config.issuer))).toString('base64url')}:${payload.sub}`, email: claims.email, name: typeof claims.name === 'string' ? claims.name : '', avatarUrl }
     }
   }
 }

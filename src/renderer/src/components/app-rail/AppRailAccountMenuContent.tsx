@@ -1,7 +1,6 @@
 import React from 'react'
 import { Loader2, LogIn, LogOut, Settings } from 'lucide-react'
 import { useAppStore } from '@/store/index'
-import { cn } from '@/lib/class-names'
 import { useTranslate } from '@/i18n/use-translate'
 import { useOptionalShortcutLabel } from '@/lib/keyboard/useShortcutLabel'
 import {
@@ -16,6 +15,7 @@ import {
   type SetupMilestones
 } from '@/components/sidebar/chrome/help-menu-controller'
 import { refocusTriggerIfFocusLost } from './app-rail-menu-focus'
+import { AppRailAccountAvatar } from './AppRailAccountAvatar'
 import type { AppRailAccount } from './AppRailAccountMenu'
 
 export type AppRailAccountMenuContentProps = {
@@ -70,14 +70,7 @@ export function AppRailAccountMenuContent({
     >
       {account ? (
         <div className="flex min-w-0 items-center gap-2 px-1.5 py-1.5">
-          <span
-            aria-hidden
-            className={cn(
-              'flex shrink-0 items-center justify-center rounded-full bg-foreground/15 font-semibold text-foreground size-5 text-[10px]'
-            )}
-          >
-            {account.initial}
-          </span>
+          <AppRailAccountAvatar account={account} />
           <div className="min-w-0">
             <div className="truncate text-[13px] font-medium" title={account.name}>
               {account.name}
