@@ -20,8 +20,10 @@ const accessTtl = 15 * 60_000
 const refreshTtl = 30 * 86400_000
 
 type Config = { issuer: string; clientId: string; secret: string; email: string; userId: string; upstream?: UpstreamConfig; dataDir: string; signingKey?: string; previousPublicKey?: string; trustProxy?: boolean }
-type Identity = { userId: string; email: string; name: string }
-type Session = { id: string; profile: string; expires: number; revoked: number; user_id: string | null; email: string | null; name: string | null; email_verified: number | null }
+type Identity = { userId: string; email: string; name: string; avatarUrl?: string }
+type StoredIdentity = { user_id: string | null; email: string | null; name: string | null; email_verified: number | null; avatar_url: string | null }
+type Session = StoredIdentity & { id: string; profile: string; expires: number; revoked: number }
+type AuthorizationCode = StoredIdentity & { challenge: string; nonce: string; state: string; redirect: string; profile: string; expires: number }
 
 export async function createService(config: Config) {
   if (config.upstream && !config.upstream.allowAny && !(config.upstream.allowedEmails?.length || config.upstream.allowedDomains?.length)) throw new Error('Upstream requires an allowlist or explicit allowAny')
@@ -66,9 +68,12 @@ export async function createService(config: Config) {
   if (!columns.some(column => column.name === 'successor')) db.exec('ALTER TABLE refresh ADD COLUMN successor TEXT')
   for (const table of ['codes', 'sessions']) {
     const fields = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
-    for (const field of ['user_id', 'email', 'name', 'email_verified']) if (!fields.some(column => column.name === field)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${field} TEXT`)
+    for (const field of ['user_id', 'email', 'name', 'email_verified', 'avatar_url']) if (!fields.some(column => column.name === field)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${field} TEXT`)
   }
   db.exec('CREATE TABLE IF NOT EXISTS upstream_states (hash TEXT PRIMARY KEY, params TEXT NOT NULL, verifier TEXT NOT NULL, nonce TEXT NOT NULL, expires INTEGER NOT NULL)')
+  const insertSession = db.prepare('INSERT INTO sessions (id,profile,expires,revoked,user_id,email,name,email_verified,avatar_url) VALUES (?,?,?,?,?,?,?,?,?)')
+  const persistSession = (session: Session) =>
+    insertSession.run(session.id, session.profile, session.expires, session.revoked, session.user_id, session.email, session.name, session.email_verified, session.avatar_url)
   const upstream = config.upstream && upstreamOidc(config.upstream, `${config.issuer}/v1/desktop/auth/upstream/callback`)
   const encryptionKey = createHash('sha256').update('orca-refresh-replay:').update(config.secret || pem).digest()
   const seal = (value: string) => {
@@ -96,7 +101,7 @@ export async function createService(config: Config) {
   app.use('*', bodyLimit({ maxSize: 8192, onError: () => Response.json({ error: 'request_too_large' }, { status: 413 }) }))
   const getSession = (raw: string): Session | undefined => db.prepare('SELECT s.* FROM access a JOIN sessions s ON s.id=a.session WHERE a.hash=? AND a.expires>? AND s.expires>? AND s.revoked=0').get(hash(raw), Date.now(), Date.now()) as Session | undefined
   const bearer = (header?: string) => /^Bearer ([^\s]+)$/.exec(header ?? '')?.[1] ?? ''
-  const cloud = (s: Session) => ({ cloudProfileId: s.profile, userId: s.user_id ?? config.userId, email: s.email ?? config.email, ...(s.name ? { displayName: s.name } : {}), linkedAt: Date.now() })
+  const cloud = (s: Session) => ({ cloudProfileId: s.profile, userId: s.user_id ?? config.userId, email: s.email ?? config.email, ...(s.name ? { displayName: s.name } : {}), ...(s.avatar_url ? { avatarUrl: s.avatar_url } : {}), linkedAt: Date.now() })
   const info = (s: Session) => ({ cloud: cloud(s), organizations: [], capabilities: { flags: { 'relay.use': true }, refreshedAt: Date.now() } })
   const issue = (s: Session) => {
     const accessToken = token(), refreshToken = token(), expiresAt = Date.now() + accessTtl
@@ -117,7 +122,7 @@ export async function createService(config: Config) {
   }
   const completeLogin = (params: NonNullable<ReturnType<typeof validAuth>>, identity: Identity) => {
     const code = token()
-    db.prepare('INSERT INTO codes (hash,challenge,nonce,state,redirect,profile,expires,user_id,email,name,email_verified) VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(hash(code), params.code_challenge, params.nonce, params.state, params.redirect_uri, params.local_profile_id, Date.now() + 300_000, identity.userId, identity.email, identity.name, identity.userId.startsWith(`${hash(config.upstream?.issuer ?? '')}:`) ? 1 : 0)
+    db.prepare('INSERT INTO codes (hash,challenge,nonce,state,redirect,profile,expires,user_id,email,name,email_verified,avatar_url) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)').run(hash(code), params.code_challenge, params.nonce, params.state, params.redirect_uri, params.local_profile_id, Date.now() + 300_000, identity.userId, identity.email, identity.name, identity.userId.startsWith(`${hash(config.upstream?.issuer ?? '')}:`) ? 1 : 0, identity.avatarUrl ?? null)
     const redirect = new URL(params.redirect_uri); redirect.searchParams.set('code', code); redirect.searchParams.set('state', params.state)
     return redirect.toString()
   }
@@ -209,19 +214,19 @@ export async function createService(config: Config) {
   app.post('/v1/desktop/auth/session', async c => {
     const raw = await body(c.req.raw)
     const code = z.object({ code: str }).safeParse(raw)
-    const row = code.success ? db.prepare('DELETE FROM codes WHERE hash=? RETURNING *').get(hash(code.data.code)) as { challenge: string; nonce: string; state: string; redirect: string; profile: string; expires: number; user_id: string | null; email: string | null; name: string | null; email_verified: number | null } | undefined : undefined
+    const row = code.success ? db.prepare('DELETE FROM codes WHERE hash=? RETURNING *').get(hash(code.data.code)) as AuthorizationCode | undefined : undefined
     const input = z.object({ code: str, codeVerifier: z.string().regex(/^[A-Za-z0-9._~-]{43,128}$/), nonce: str, state: str, redirectUri: str, localProfileId: str, machineId }).safeParse(raw)
     if (!input.success) return fail('invalid_request')
     const p = input.data
     if (!row || row.expires < Date.now() || !equal(row.challenge, hash(p.codeVerifier)) || !equal(row.nonce, p.nonce) || !equal(row.state, p.state) || row.redirect !== p.redirectUri || row.profile !== p.localProfileId) return fail('invalid_grant', 401)
-    const s: Session = { id: randomUUID(), profile: randomUUID(), expires: Date.now() + refreshTtl, revoked: 0, user_id: row.user_id, email: row.email, name: row.name, email_verified: row.email_verified === null ? null : Number(row.email_verified) }
+    const s: Session = { id: randomUUID(), profile: randomUUID(), expires: Date.now() + refreshTtl, revoked: 0, user_id: row.user_id, email: row.email, name: row.name, avatar_url: row.avatar_url, email_verified: row.email_verified === null ? null : Number(row.email_verified) }
     if (!identityAllowed(s)) { audit('session_identity_denied'); return fail('invalid_grant', 401) }
     db.exec('BEGIN IMMEDIATE')
     try {
       if (p.machineId) {
         s.profile = stableProfile(s.user_id ?? config.userId, p.machineId, row.profile)
       }
-      db.prepare('INSERT INTO sessions (id,profile,expires,revoked,user_id,email,name,email_verified) VALUES (?,?,?,0,?,?,?,?)').run(s.id, s.profile, s.expires, s.user_id, s.email, s.name, s.email_verified)
+      persistSession(s)
       const result = issue(s)
       db.exec('COMMIT')
       return c.json(result)
@@ -279,7 +284,7 @@ export async function createService(config: Config) {
       const refresh = db.prepare('SELECT session FROM refresh WHERE hash=? AND used=0').get(hash(input.data.refreshToken)) as { session: string } | undefined
       if (refresh?.session !== s.id) { db.exec('COMMIT'); return fail('invalid_grant', 401) }
       const next = { ...s, id: randomUUID(), profile: randomUUID(), revoked: 0 }
-      db.prepare('INSERT INTO sessions (id,profile,expires,revoked,user_id,email,name,email_verified) VALUES (?,?,?,0,?,?,?,?)').run(next.id, next.profile, next.expires, next.user_id, next.email, next.name, next.email_verified)
+      persistSession(next)
       const result = issue(next); db.exec('COMMIT'); return c.json(result)
     } catch (e) { db.exec('ROLLBACK'); throw e }
   })
