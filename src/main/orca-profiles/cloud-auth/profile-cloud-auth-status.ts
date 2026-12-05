@@ -1,3 +1,4 @@
+import { sessionBelongsToServer } from '../cloud-session/profile-cloud-session-server'
 import type { OrcaProfileAuthStatus } from '../../../shared/orca-profiles/orca-profiles'
 import { englishTranslate } from '../../../shared/i18n/english-translate'
 import { getRuntimeDesktopSurface } from '../../runtime/construction/runtime-desktop-surface'
@@ -58,6 +59,22 @@ export function getOrcaProfileAuthStatusFromProfile(
         'orcaProfiles.auth.errors.differentAccount',
         'The saved sign-in belongs to a different Orca account. Sign in again.'
       )
+    })
+  }
+  if (
+    session.status === 'found' &&
+    !sessionBelongsToServer(
+      session.session,
+      devAuthEnabled ? null : configState.configured ? configState.config : null
+    )
+  ) {
+    return withManagedGate({
+      activeProfileId: active.profile.id,
+      configured,
+      state: 'reconnect-required',
+      persistence: 'none',
+      cloud,
+      credentialError: 'Sign in again to use this Orca server.'
     })
   }
   if (session.status === 'found') {
