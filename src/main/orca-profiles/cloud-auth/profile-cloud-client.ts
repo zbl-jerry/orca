@@ -1,5 +1,6 @@
 import { mainSessionFetch } from '../../network/main-session-fetch'
 import { cleanCloudServiceOrigin } from '../../../shared/network/cloud-service-url'
+import { normalizeOrcaProfileAvatarUrl } from '../../../shared/orca-profiles/orca-profile-avatar-url'
 import { collectAuthorizedDesktopReport } from './desktop-client-report'
 import type {
   OrcaCloudCapabilities,
@@ -64,11 +65,7 @@ function assertString(value: unknown, field: string): string {
 }
 
 function optionalString(value: unknown): string | undefined {
-  if (typeof value !== 'string') {
-    return undefined
-  }
-  const trimmed = value.trim()
-  return trimmed || undefined
+  return typeof value === 'string' ? value.trim() || undefined : undefined
 }
 
 function assertNumber(value: unknown, field: string): number {
@@ -143,11 +140,13 @@ function normalizeCloudSummary(value: unknown): OrcaProfileCloudSummary {
     throw new Error('invalid_orca_cloud_profile')
   }
   const record = value as Record<string, unknown>
+  const avatarUrl = normalizeOrcaProfileAvatarUrl(record.avatarUrl)
   return {
     cloudProfileId: assertString(record.cloudProfileId, 'profile_id'),
     userId: assertString(record.userId, 'user_id'),
     email: assertString(record.email, 'email'),
     displayName: optionalString(record.displayName),
+    ...(avatarUrl ? { avatarUrl } : {}),
     activeOrgId: optionalString(record.activeOrgId),
     activeOrgName: optionalString(record.activeOrgName),
     linkedAt:
