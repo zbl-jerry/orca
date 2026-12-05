@@ -17,7 +17,8 @@ import {
 export function initializeNewOrcaProfileState(
   profileId: string,
   telemetry: GlobalSettings['telemetry'],
-  userDataPath = getProfileUserDataPath()
+  userDataPath = getProfileUserDataPath(),
+  customCloudServer?: GlobalSettings['customCloudServer']
 ): void {
   if (!isSqliteAvailable()) {
     throw new Error('Creating profile state requires the bundled Orca runtime.')
@@ -60,6 +61,10 @@ export function initializeNewOrcaProfileState(
       expectedLegacyJson: undefined,
       serializedState: JSON.stringify({
         ...initialState,
+        settings: {
+          ...initialState.settings,
+          ...(customCloudServer?.enabled ? { customCloudServer } : {})
+        },
         chatUiLaunchTipAudience: cohorts.captureChatUiLaunchTipAudience(undefined)
       })
     })

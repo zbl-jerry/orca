@@ -112,6 +112,21 @@ it('enrolls once with a forced background E2E identity and inherits both across 
   })
 })
 
+it('persists the private server settings when initializing a cloud-linked profile', () => {
+  const { userDataPath } = profile()
+  const customCloudServer = {
+    enabled: true,
+    authServerUrl: 'https://auth.example.test',
+    relayDirectorUrl: 'https://relay.example.test',
+    clientId: 'private-desktop'
+  }
+  initializeNewOrcaProfileState('cloud-linked', undefined, userDataPath, customCloudServer)
+  expect(
+    readPersistedState(getOrcaProfileDataFile('cloud-linked', userDataPath), 'cloud-linked')
+      .settings.customCloudServer
+  ).toEqual(customCloudServer)
+})
+
 it('ignores a forced arm outside main E2E mode', async () => {
   vi.stubEnv('ORCA_E2E_HEADLESS', undefined)
   vi.stubEnv('ORCA_E2E_USER_DATA_DIR', undefined)
