@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setSecretStore, type SecretSealing } from '../../../shared/secure-storage/secret-store'
-import type { OrcaCloudAuthConfig } from '../cloud-auth/profile-cloud-auth-config'
+import { getOrcaCloudAuthConfig } from '../cloud-auth/profile-cloud-auth-config'
 import type { OrcaCloudSessionExchangeResponse } from './profile-cloud-session-exchange'
 import type { ActiveOrcaProfileState } from '../profile-index-store'
 import { refreshOrcaCloudCapabilities } from '../cloud-auth/profile-cloud-client'
@@ -71,8 +71,16 @@ import {
   signOutCurrentOrcaProfile
 } from '../cloud-auth/profile-cloud-service'
 
-// oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: revoke is mocked; nothing reads an endpoint.
-const config = {} as OrcaCloudAuthConfig
+const testEnv = {
+  ORCA_CLOUD_API_URL: 'https://auth.example.test',
+  ORCA_CLOUD_CLIENT_ID: 'client-sample',
+  ORCA_RELAY_URL: 'https://relay.example.test'
+}
+const server = getOrcaCloudAuthConfig(testEnv)
+if (!server.configured) {
+  throw new Error(server.setupMessage)
+}
+const config = server.config
 
 function exchangeFor(userId: string, refreshToken: string): OrcaCloudSessionExchangeResponse {
   return {
@@ -125,7 +133,7 @@ async function revokedTokens(): Promise<string[]> {
 }
 
 function signInAs(exchange: OrcaCloudSessionExchangeResponse): void {
-  signInCloudSession(profileId, userDataPath, exchange)
+  signInCloudSession(profileId, userDataPath, exchange, config)
   linkOrcaProfileToCloud(profileId, exchange.cloud, userDataPath)
 }
 
@@ -179,7 +187,7 @@ describe('commitExchangedCloudSession', () => {
       signOutRevokedCloudSession(
         profileId,
         userDataPath,
-        sessionFromExchange(exchangeFor('user-a', 'a-token'))
+        sessionFromExchange(exchangeFor('user-a', 'a-token'), config)
       )
       expect(storedRefreshToken()).toBeNull()
       expect(ensureActiveOrcaProfile(userDataPath).profile.cloud?.lastAgentCliLock?.mode).toBe(
@@ -208,7 +216,7 @@ describe('commitExchangedCloudSession', () => {
       signOutRevokedCloudSession(
         profileId,
         userDataPath,
-        sessionFromExchange(exchangeFor('user-a', 'a-token'))
+        sessionFromExchange(exchangeFor('user-a', 'a-token'), config)
       )
       const cloud = ensureActiveOrcaProfile(userDataPath).profile.cloud
       expect(cloud?.lastAgentCliLock?.mode).toBe(mode)
@@ -225,7 +233,7 @@ describe('commitExchangedCloudSession', () => {
   ])('retains Off across an unavailable policy reply, rotation and expiry (%j)', async (body) => {
     const ticket = () => takeCloudSessionTicket(profileId, userDataPath)
     const exchange = exchangeFor('user-a', 'a-token')
-    const session = sessionFromExchange(exchange)
+    const session = sessionFromExchange(exchange, config)
     commitCloudSessionCapabilities(profileId, userDataPath, ticket(), {
       capabilities: {
         flags: { team_settings: true },
@@ -286,7 +294,7 @@ describe('commitExchangedCloudSession', () => {
       profileId,
       userDataPath,
       rotation,
-      sessionFromExchange(exchange),
+      sessionFromExchange(exchange, config),
       { ...exchange, refreshToken: 'new', capabilities: caps('auto') }
     )
     expect(next).toMatchObject({ refreshToken: 'new', capabilities: off })
@@ -300,7 +308,7 @@ describe('commitExchangedCloudSession', () => {
       { receivedAt: 2, refreshedAtSource: 'invalid' },
       { receivedAt: 2, refreshedAtSource: 'server' }
     ]) {
-      const session = sessionFromExchange(exchangeFor('user-a', 'a-token'))
+      const session = sessionFromExchange(exchangeFor('user-a', 'a-token'), config)
       Object.assign(session.capabilities, metadata)
       const ciphertext = Buffer.from(`sealed:${JSON.stringify(session)}`).toString('base64')
       const decoded = decodeStoredOrcaCloudSession(
@@ -369,6 +377,25 @@ describe('commitExchangedCloudSession', () => {
       status: 'found',
       session: { refreshToken: 'b-token' }
     })
+  })
+
+  it('keeps a saved issuer’s credentials out of another server on refresh and sign-in', async () => {
+    const active = ensureActiveOrcaProfile(userDataPath)
+    const other = { ...config, apiBaseUrl: 'https://other.example.test' }
+    await expect(readFreshOrcaCloudSession(other, active, userDataPath)).resolves.toEqual({
+      status: 'reconnect-required'
+    })
+    await expect(
+      commitExchangedCloudSession({
+        config: other,
+        profileId,
+        userDataPath,
+        attempt: beginCloudConnectAttempt(),
+        exchange: exchangeFor('user-b', 'b-token')
+      })
+    ).resolves.toMatchObject({ status: 'committed' })
+    expect(storedRefreshToken()).toBe('b-token')
+    expect(await revokedTokens()).toEqual([])
   })
 
   it('restores a pre-upgrade session under its own account, never as the new one', async () => {
@@ -500,8 +527,9 @@ describe('commitExchangedCloudSession', () => {
   })
 
   it('persists one unexpectedSignoutEventId per revocation, clears it on sign-in, and skips it on explicit sign-out', async () => {
-    vi.stubEnv('ORCA_CLOUD_API_URL', 'https://auth.example.test')
-    vi.stubEnv('ORCA_CLOUD_CLIENT_ID', 'client-sample')
+    for (const [key, value] of Object.entries(testEnv)) {
+      vi.stubEnv(key, value)
+    }
 
     const expiredExchange = { ...exchangeFor('user-a', 'a-expired'), expiresAt: 1 }
     signInAs(expiredExchange)
@@ -521,7 +549,7 @@ describe('commitExchangedCloudSession', () => {
     })
     try {
       const refreshResult = await readFreshOrcaCloudSession(
-        { ...config, refreshEndpoint: 'https://auth.example.test/refresh' },
+        config,
         ensureActiveOrcaProfile(userDataPath),
         userDataPath
       )
@@ -538,7 +566,11 @@ describe('commitExchangedCloudSession', () => {
 
     // A concurrent waiter seeing the same rejected token must not mint a second event id.
     expect(
-      signOutRevokedCloudSession(profileId, userDataPath, sessionFromExchange(expiredExchange))
+      signOutRevokedCloudSession(
+        profileId,
+        userDataPath,
+        sessionFromExchange(expiredExchange, config)
+      )
     ).toBe(false)
     expect(
       readProfileIndex(getOrcaProfileIndexPath(userDataPath))?.profiles.find(
@@ -548,9 +580,13 @@ describe('commitExchangedCloudSession', () => {
 
     // If session-file deletion failed and the same revoked token is rejected again after restart,
     // keep the existing event id instead of minting a new one for the same sign-out.
-    signInCloudSession(profileId, userDataPath, expiredExchange)
+    signInCloudSession(profileId, userDataPath, expiredExchange, config)
     expect(
-      signOutRevokedCloudSession(profileId, userDataPath, sessionFromExchange(expiredExchange))
+      signOutRevokedCloudSession(
+        profileId,
+        userDataPath,
+        sessionFromExchange(expiredExchange, config)
+      )
     ).toBe(true)
     expect(getCurrentOrcaProfileAuthStatus(userDataPath).cloud?.unexpectedSignoutEventId).toBe(
       firstEventId
@@ -568,7 +604,7 @@ describe('commitExchangedCloudSession', () => {
       signOutRevokedCloudSession(
         profileId,
         userDataPath,
-        sessionFromExchange(exchangeFor('user-a', 'a-token-2'))
+        sessionFromExchange(exchangeFor('user-a', 'a-token-2'), config)
       )
     ).toBe(true)
     const secondStatus = getCurrentOrcaProfileAuthStatus(userDataPath)

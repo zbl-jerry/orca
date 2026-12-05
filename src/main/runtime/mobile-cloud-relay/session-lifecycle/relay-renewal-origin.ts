@@ -1,8 +1,13 @@
+import { isDeepStrictEqual } from 'node:util'
+import { getOrcaCloudAuthConfig } from '../../../orca-profiles/cloud-auth/profile-cloud-auth-config'
 import { mainSessionFetch } from '../../../network/main-session-fetch'
 import { exchangeRelayAuthorization, type RelayAuthorization } from '../director/relay-http-client'
 import type { RelayHostCloseReason } from '../../../../shared/remote-runtime/relay/relay-host-close-reason'
+import { DEFAULT_CLOUD_SERVER } from '../../../../shared/settings/custom-cloud-server'
 import { StaleRelayBrokerError } from './relay-session-broker-contract'
 import type { RelaySessionBrokerOptions } from './relay-session-broker-contract'
+
+const hosted = getOrcaCloudAuthConfig({}, true, false, DEFAULT_CLOUD_SERVER)
 
 // The relay-token endpoint on a director-provided authOrigin (AssignmentResponse.authOrigin).
 // Session refresh never moves: the refresh token and its answers stay on the configured auth base.
@@ -58,6 +63,11 @@ export async function renewRelayAuthorization(
   if (!options.isCurrent()) {
     throw new StaleRelayBrokerError()
   }
+  // Only the first-party director may delegate a first-party account's relay-token exchange.
+  const trustedOrigin =
+    authOrigin && hosted.configured && isDeepStrictEqual(options.authConfig, hosted.config)
+      ? authOrigin
+      : undefined
   // Judged at the transport, so a malformed 2xx body or a local error never counts as unanswered.
   let unanswered = false
   const send = options.fetch ?? mainSessionFetch
@@ -73,8 +83,8 @@ export async function renewRelayAuthorization(
   }
   try {
     const authorization = await exchangeRelayAuthorization({
-      endpoint: authOrigin
-        ? relayTokenEndpointAt(authOrigin)
+      endpoint: trustedOrigin
+        ? relayTokenEndpointAt(trustedOrigin)
         : options.authConfig.relayTokenEndpoint,
       accessToken: refresh.accessToken,
       keypair: options.keypair,
