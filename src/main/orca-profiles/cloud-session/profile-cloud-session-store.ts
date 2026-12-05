@@ -24,6 +24,7 @@ import { observeActiveTeamSession } from '../cloud-auth/active-team-capabilities
 import type { OrcaCloudWakeToken } from './profile-cloud-session-exchange'
 
 export type OrcaCloudSession = {
+  serverKey?: string
   accessToken: string
   refreshToken: string
   expiresAt: number

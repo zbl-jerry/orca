@@ -1,4 +1,8 @@
-import type { OrcaCloudAuthConfig } from '../../../orca-profiles/cloud-auth/profile-cloud-auth-config'
+import { isDeepStrictEqual } from 'node:util'
+import {
+  getOrcaCloudAuthConfig,
+  type OrcaCloudAuthConfig
+} from '../../../orca-profiles/cloud-auth/profile-cloud-auth-config'
 import { OrcaCloudRequestError } from '../../../orca-profiles/cloud-auth/profile-cloud-client'
 import {
   exchangeRelayAuthorization,
@@ -6,8 +10,22 @@ import {
   type RelayAuthorization
 } from '../director/relay-http-client'
 import type { RelayHostCloseReason } from '../../../../shared/remote-runtime/relay/relay-host-close-reason'
+import { DEFAULT_CLOUD_SERVER } from '../../../../shared/settings/custom-cloud-server'
 import { StaleRelayBrokerError } from './relay-session-broker-contract'
 import type { RelaySessionBrokerOptions } from './relay-session-broker-contract'
+
+const hosted = getOrcaCloudAuthConfig({}, true, false, DEFAULT_CLOUD_SERVER)
+
+export function trustedRelayAuthOrigin(
+  config: OrcaCloudAuthConfig,
+  origin: string | undefined
+): string | undefined {
+  // Only the first-party director may delegate the first-party account's renewal traffic.
+  if (!origin || !hosted.configured || !isDeepStrictEqual(config, hosted.config)) {
+    return undefined
+  }
+  return origin
+}
 
 // The auth config with the two endpoints relay token renewal uses moved to a director-provided
 // authOrigin (AssignmentResponse.authOrigin, the front door the assignment routes through). Every
@@ -66,14 +84,17 @@ export async function renewRelayAuthorization(
   >,
   authOrigin: string | undefined
 ): Promise<RelayRenewal> {
-  const refresh = await options.refreshAccessToken(authOrigin)
+  const trustedOrigin = trustedRelayAuthOrigin(options.authConfig, authOrigin)
+  const refresh = await options.refreshAccessToken(trustedOrigin)
   if (refresh.accessToken === null) {
     return { kind: 'refused', hostCloseReason: refresh.hostCloseReason }
   }
   if (!options.isCurrent()) {
     throw new StaleRelayBrokerError()
   }
-  const config = authOrigin ? relayAuthConfigAt(options.authConfig, authOrigin) : options.authConfig
+  const config = trustedOrigin
+    ? relayAuthConfigAt(options.authConfig, trustedOrigin)
+    : options.authConfig
   const authorization = await exchangeRelayAuthorization({
     endpoint: config.relayTokenEndpoint,
     accessToken: refresh.accessToken,
