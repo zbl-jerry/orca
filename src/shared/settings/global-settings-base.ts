@@ -2,6 +2,7 @@ import type { ProviderAccountOrder } from '../agent-accounts/provider-account-or
 import type { PausedAccounts } from './paused-accounts'
 import type { WorkspaceChatHistorySettings } from './workspace-chat-history-settings'
 import type { ProjectGroupingClientSettings } from '../project/grouping/project-grouping-settings'
+import type { CustomCloudServerGlobalSettings } from './custom-cloud-server'
 import type { AntigravityChatAuthSettings } from '../agent-accounts/antigravity/antigravity-chat-auth-config'
 import type { EmulatorOpeningSettings } from '../emulator/emulator-opening-preferences'
 import type { EmulatorClipboardSettings } from '../emulator/emulator-clipboard-settings'
@@ -148,4 +149,4 @@ export type GlobalSettingsBase = AntigravityChatAuthSettings &
     skipClaudeRateLimitResetConfirm: boolean
     /** Why: Force Push can overwrite others' commits on the remote; keep this skip separate from local confirmations. */
     skipForcePushConfirm: boolean
-  }
+  } & CustomCloudServerGlobalSettings
