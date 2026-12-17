@@ -6,15 +6,13 @@ import {
   CONNECTOR_REPLIES_STOP_COVERED_FEATURE
 } from '../../shared/connector-cloud-features'
 import { installConnectorStopCoverage } from '../native-chat/agent-session-journal/connector-replies/journal-connector-stop-coverage'
-import { requiresExplicitCloudServiceUrl } from '../orca-profiles/cloud-auth/profile-cloud-server-preferences'
-import { cleanCloudServiceOrigin } from '../../shared/network/cloud-service-url'
 import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import { runtimeConversationHost } from '../external-conversations/external-conversation-runtime-host'
 import { getOrcaCloudAuthConfig } from '../orca-profiles/cloud-auth/profile-cloud-auth-config'
 import type { OrcaRuntimeService } from '../runtime/orca-runtime'
 import type { RuntimeStore } from '../runtime/construction/runtime-store-contract'
 import { ConnectorCloud } from './connector-cloud'
-import { resolveConnectorOrigin } from './connector-origin'
+import { createConnectorAuthReader, resolveConnectorOrigin } from './connector-origin'
 import type { ConnectorGitHubInstallations } from './connector-github-installations'
 import type { ConnectorRuntimeKind } from './connector-machine'
 import { connectorBots, displayText, type ConnectorPlacesStore } from './connector-places'
@@ -90,16 +88,7 @@ export function createConnectorCloud({
       runtime.getConnectorCloud()?.cloudFeatures()?.has(CONNECTOR_REPLIES_STOP_COVERED_FEATURE) ===
       true
   )
-  const explicitOrigin = cleanCloudServiceOrigin(
-    process.env.ORCA_CONNECTOR_URL,
-    !environment.isPackaged()
-  )
-  const connectorAuth = () => {
-    const current = getOrcaCloudAuthConfig()
-    return current.configured && !requiresExplicitCloudServiceUrl(current.config, explicitOrigin)
-      ? current.config
-      : null
-  }
+  const connectorAuth = createConnectorAuthReader(process.env, environment.isPackaged())
   const migratePlaces = botPlaceMigrationOnHello(
     {
       list: () => store.listAutomations(),

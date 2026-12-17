@@ -51,7 +51,8 @@ vi.mock('../../shared/app-lifecycle/app-environment', () => ({
   hasAppEnvironment: () => true,
   getAppEnvironment: () => ({ isPackaged: () => false, getVersion: () => '1.0.0' })
 }))
-vi.mock('./connector-origin', () => ({
+vi.mock(import('./connector-origin'), async (importOriginal) => ({
+  ...(await importOriginal()),
   resolveConnectorOrigin: () => state.fake.origin
 }))
 vi.mock('./connector-token-mint', () => ({
